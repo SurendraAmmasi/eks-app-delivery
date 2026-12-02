@@ -119,7 +119,6 @@ A 3-hour session costs about ₹55. Left running all day, it's about ₹430. **A
 - GitOps with Argo CD instead of `helm upgrade` from CI
 - SLOs and error budgets, and k6 load tests in the pipeline
 - Karpenter for node autoscaling
-- test this
 
 ## License
 
