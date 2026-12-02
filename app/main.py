@@ -35,6 +35,7 @@ app = FastAPI(title="pulse-api", version=APP_VERSION)
 
 _ready = {"value": True}
 _items: dict[int, dict] = {}
+_next_id = {"value": 1}
 
 
 class Item(BaseModel):
@@ -95,7 +96,10 @@ def list_items():
 
 @app.post("/api/items", status_code=201)
 def create_item(item: Item):
-    item_id = len(_items) + 1
+    # A monotonic counter, not len(_items) + 1: after a delete, len() would
+    # hand out an ID that is still in use and overwrite that item.
+    item_id = _next_id["value"]
+    _next_id["value"] += 1
     _items[item_id] = {"id": item_id, **item.model_dump()}
     return _items[item_id]
 
@@ -105,6 +109,13 @@ def get_item(item_id: int):
     if item_id not in _items:
         raise HTTPException(status_code=404, detail="item not found")
     return _items[item_id]
+
+
+@app.delete("/api/items/{item_id}", status_code=204)
+def delete_item(item_id: int):
+    if _items.pop(item_id, None) is None:
+        raise HTTPException(status_code=404, detail="item not found")
+    return Response(status_code=204)
 
 
 # --- Chaos endpoints: used to demo alerts and dashboards -------------------
