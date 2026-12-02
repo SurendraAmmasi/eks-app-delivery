@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars and edit.
+github_repository = "YOUR_GITHUB_USER/eks-app-delivery"
+
+# Optional overrides
+# region             = "ap-south-1"
+# node_capacity_type = "ON_DEMAND"

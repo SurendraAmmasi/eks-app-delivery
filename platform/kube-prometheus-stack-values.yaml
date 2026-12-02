@@ -1,0 +1,69 @@
+# kube-prometheus-stack: Prometheus Operator, Prometheus, Alertmanager,
+# Grafana, node-exporter and kube-state-metrics in one chart.
+# Tuned for a small, short-lived demo cluster (no persistent volumes).
+
+# Adds ServiceMonitor/PrometheusRule rights to the built-in 'edit' role,
+# so the namespace-scoped CI role can deploy the app chart's monitoring objects.
+global:
+  rbac:
+    createAggregateClusterRoles: true
+
+# Pick up ServiceMonitors / PrometheusRules from every namespace,
+# not only those labelled with this Helm release.
+prometheus:
+  prometheusSpec:
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 2d
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+
+grafana:
+  admin:
+    existingSecret: grafana-admin       # created by scripts/bootstrap.sh
+    userKey: admin-user
+    passwordKey: admin-password
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL              # load dashboards shipped by app charts
+
+alertmanager:
+  config:
+    route:
+      receiver: "null"
+      group_by: ["alertname", "namespace"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - receiver: "null"
+          matchers: ['alertname = "Watchdog"']
+        # Uncomment after adding a Slack webhook (see README):
+        # - receiver: slack
+        #   matchers: ['severity =~ "critical|warning"']
+    receivers:
+      - name: "null"
+      # - name: slack
+      #   slack_configs:
+      #     - api_url_file: /etc/alertmanager/secrets/alertmanager-slack/webhook-url
+      #       channel: "#alerts"
+      #       send_resolved: true
+      #       title: '{{ .CommonLabels.alertname }} ({{ .Status }})'
+      #       text: '{{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+  # alertmanagerSpec:
+  #   secrets: ["alertmanager-slack"]
+
+# EKS manages the control plane, so these targets are not scrapeable.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false

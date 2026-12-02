@@ -1,0 +1,135 @@
+name: app-ci-cd
+
+on:
+  pull_request:
+    paths: ["app/**", "helm/**", ".github/workflows/ci-cd.yml"]
+  push:
+    branches: [main]
+    paths: ["app/**", "helm/**", ".github/workflows/ci-cd.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: pulse-api
+  # Trivy pinned by digest: a moving tag on a security tool is a supply-chain risk.
+  TRIVY_IMAGE: aquasec/trivy:0.69.1@sha256:1c78ed1ef824ab8bb05b04359d186e4c1229d0b3e67005faacb54a7d71974f73
+
+jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: app/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -q
+
+  helm-lint:
+    name: Lint Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.0.1
+      - run: helm lint helm/pulse-api --strict
+      - run: helm template pulse-api helm/pulse-api -n pulse > /dev/null
+
+  build:
+    name: Build, scan and push image
+    needs: [test, helm-lint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # needed for AWS OIDC
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build image
+        run: |
+          docker build \
+            --build-arg APP_VERSION=${GITHUB_SHA::7} \
+            -t $IMAGE_NAME:${GITHUB_SHA::7} app
+
+      - name: Scan image with Trivy (fail on fixable HIGH/CRITICAL)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock $TRIVY_IMAGE \
+            image --exit-code 1 --ignore-unfixed --severity HIGH,CRITICAL \
+            --no-progress $IMAGE_NAME:${GITHUB_SHA::7}
+
+      - name: Configure AWS credentials (OIDC, no stored keys)
+        if: github.ref == 'refs/heads/main'
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        if: github.ref == 'refs/heads/main'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push image
+        if: github.ref == 'refs/heads/main'
+        id: meta
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/$IMAGE_NAME:${GITHUB_SHA::7}"
+          docker tag $IMAGE_NAME:${GITHUB_SHA::7} "$IMAGE"
+          docker push "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy to EKS
+    needs: build
+    # Only on main, and only while the cluster is up (set DEPLOY_ENABLED=false after teardown)
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.0.1
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: aws eks update-kubeconfig --name "${{ vars.EKS_CLUSTER_NAME }}" --region "${{ vars.AWS_REGION }}"
+
+      - name: Helm upgrade (rolls back automatically on failure)
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+        run: |
+          helm upgrade --install pulse-api helm/pulse-api \
+            --namespace pulse \
+            --set image.repository="${IMAGE%:*}" \
+            --set image.tag="${IMAGE##*:}" \
+            --rollback-on-failure --wait --timeout 5m
+
+      - name: Smoke test
+        run: |
+          kubectl -n pulse rollout status deploy/pulse-api --timeout=2m
+          kubectl -n pulse run smoke --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- \
+            curl -fsS http://pulse-api.pulse.svc/healthz

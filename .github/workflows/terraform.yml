@@ -1,0 +1,35 @@
+name: terraform-checks
+
+on:
+  pull_request:
+    paths: ["terraform/**", ".github/workflows/terraform.yml"]
+  push:
+    branches: [main]
+    paths: ["terraform/**", ".github/workflows/terraform.yml"]
+
+permissions:
+  contents: read
+
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.69.1@sha256:1c78ed1ef824ab8bb05b04359d186e4c1229d0b3e67005faacb54a7d71974f73
+
+jobs:
+  validate:
+    name: fmt, validate and security scan
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dir: [terraform/bootstrap, terraform/infra]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+        working-directory: ${{ matrix.dir }}
+      - run: terraform init -backend=false -input=false
+        working-directory: ${{ matrix.dir }}
+      - run: terraform validate
+        working-directory: ${{ matrix.dir }}
+      - name: Trivy misconfiguration scan (report only)
+        run: |
+          docker run --rm -v "$PWD:/src" $TRIVY_IMAGE \
+            config --severity HIGH,CRITICAL --exit-code 0 /src/${{ matrix.dir }}

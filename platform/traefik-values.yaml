@@ -1,0 +1,17 @@
+# Traefik as the ingress controller, exposed through one AWS Network Load Balancer.
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+service:
+  type: LoadBalancer
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+ports:
+  websecure:
+    expose:
+      default: false   # HTTP only for the demo; add TLS with cert-manager in project 2
+metrics:
+  prometheus:
+    serviceMonitor:
+      enabled: true

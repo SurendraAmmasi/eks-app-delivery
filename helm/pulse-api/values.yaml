@@ -1,0 +1,45 @@
+replicaCount: 2
+
+image:
+  # Set by CI: <account>.dkr.ecr.<region>.amazonaws.com/pulse-api
+  repository: pulse-api
+  tag: ""          # defaults to .Chart.AppVersion; CI sets the git SHA
+  pullPolicy: IfNotPresent
+
+service:
+  port: 80
+  targetPort: 8000
+
+ingress:
+  enabled: true
+  className: traefik
+  host: ""         # empty = match any host (use the load balancer DNS name)
+  path: /
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi  # no CPU limit on purpose: avoids throttling, HPA scales instead
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+monitoring:
+  serviceMonitor:
+    enabled: true
+    interval: 15s
+  alerts:
+    enabled: true
+    errorRateThreshold: 0.05     # 5% of requests returning 5xx
+    latencyP95Seconds: 0.5       # p95 above 500 ms
+  dashboard:
+    enabled: true

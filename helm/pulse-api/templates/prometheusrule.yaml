@@ -1,0 +1,42 @@
+{{- if .Values.monitoring.alerts.enabled }}
+{{- $job := include "pulse-api.fullname" . }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "pulse-api.fullname" . }}
+  labels:
+    {{- include "pulse-api.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: pulse-api.rules
+      rules:
+        - alert: PulseApiHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{job="{{ $job }}",status=~"5.."}[5m]))
+              /
+            sum(rate(http_requests_total{job="{{ $job }}"}[5m]))
+              > {{ .Values.monitoring.alerts.errorRateThreshold }}
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "pulse-api 5xx rate above {{ mulf .Values.monitoring.alerts.errorRateThreshold 100 }}%"
+            description: "{{ "{{" }} $value | humanizePercentage {{ "}}" }} of requests are failing."
+        - alert: PulseApiHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{job="{{ $job }}"}[5m]))
+            ) > {{ .Values.monitoring.alerts.latencyP95Seconds }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "pulse-api p95 latency above {{ .Values.monitoring.alerts.latencyP95Seconds }}s"
+            description: "p95 latency is {{ "{{" }} $value | humanizeDuration {{ "}}" }}."
+        - alert: PulseApiPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="{{ .Release.Namespace }}",container="app"}[15m]) > 2
+          labels:
+            severity: warning
+          annotations:
+            summary: "pulse-api pod {{ "{{" }} $labels.pod {{ "}}" }} restarted more than twice in 15m"
+{{- end }}
